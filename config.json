@@ -1,0 +1,22 @@
+{
+  "vault_path": "/Users/sharan/Downloads/Cool Organized Notes Place/Sharans_Mind?",
+  "timezone": "America/New_York",
+
+  "default_model": "claude-haiku-5-5",
+  "strong_model": "claude-sonnet-5-5",
+  "effort": {
+    "claude-haiku-5-5": "low",
+    "claude-sonnet-5-5": "medium",
+    "claude-opus-5-5": "medium"
+  },
+  "max_tokens": 8000,
+  "max_tool_steps": 8,
+
+  "keychain_api_key_services": ["jarvis-anthropic-api-key", "jarvis-anthropic"],
+  "keychain_canvas_feed_service": "jarvis-canvas-feed",
+
+  "hotkey": "ctrl+option+j",
+  "speak_replies": true,
+  "voice": "",
+  "new_conversation_after_idle_minutes": 30
+}

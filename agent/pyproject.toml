@@ -1,0 +1,12 @@
+[project]
+name = "jarvis-agent"
+version = "0.1.0"
+description = "Brain for Sharan's menu-bar agent: Claude API + tools over the Obsidian vault."
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=1.1",
+]
+
+# Not an installable package: the app runs `python -m jarvis_agent.server` from this folder.
+[tool.uv]
+package = false

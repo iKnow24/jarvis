@@ -64,9 +64,9 @@ holds for you too: you only draft, and the app sends only on Sharan's click."),
 ]
 
 
-def build(vault_root: str) -> tuple[str, list[str]]:
-    """Returns (system prompt, vault files that couldn't be read)."""
-    parts, missing = [JARVIS_RULES], []
+def build(vault_root: str, rules: str = JARVIS_RULES) -> tuple[str, list[str]]:
+    """Returns (system prompt, vault files that couldn't be read). `rules` lets the Discord bot swap the voice."""
+    parts, missing = [rules], []
     for rel, why in VAULT_FILES:
         path = os.path.join(vault_root, rel)
         try:

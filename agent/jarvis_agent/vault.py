@@ -230,7 +230,7 @@ class Vault:
         return t or "Jarvis note"
 
     def save_inbox_note(self, title: str, body: str, now: dt.datetime, room: str = "",
-                        due: str = "", tags: list | None = None) -> str:
+                        due: str = "", tags: list | None = None, source: str = "jarvis") -> str:
         title = self.safe_title(title)
         inbox = os.path.join(self.root, INBOX)
         os.makedirs(inbox, exist_ok=True)
@@ -240,10 +240,10 @@ class Vault:
         if os.path.dirname(os.path.realpath(dest)) != os.path.realpath(inbox):
             raise VaultError("Refusing to write outside 00 Inbox.")
 
-        tag_list = ["jarvis"] + [re.sub(r"[^\w-]", "", t) for t in (tags or [])]
+        tag_list = [source] + [re.sub(r"[^\w-]", "", t) for t in (tags or [])]
         tag_list = [t for t in dict.fromkeys(tag_list) if t]
         fm = ["---", "type: note", "room: Inbox", f"tags: [{', '.join(tag_list)}]",
-              "source: jarvis", f"created: {now:%Y-%m-%d}", f"updated: {now:%Y-%m-%d}"]
+              f"source: {source}", f"created: {now:%Y-%m-%d}", f"updated: {now:%Y-%m-%d}"]
         extra = []
         if due:
             try:

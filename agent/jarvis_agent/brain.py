@@ -66,6 +66,7 @@ class Brain:
         self.system_text, self.missing = prompt.build(self.vault.root)
         self.emit = emit or (lambda event: None)
         self.box = ToolBox(self.vault, cfg, confirm or (lambda kind, payload: {"status": "cancelled"}))
+        self.tools = TOOLS                            # the Discord bot passes a smaller list (no texts/calls)
         self.key_service, key = keychain.first(cfg.keychain_api_key_services)
         self.client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=90.0) if key else None
         self.messages: list = []
@@ -84,7 +85,7 @@ class Brain:
             model=model,
             max_tokens=self.cfg.max_tokens,
             system=[{"type": "text", "text": self.system_text, "cache_control": {"type": "ephemeral"}}],
-            tools=TOOLS,
+            tools=self.tools,
             messages=self.messages,
             cache_control={"type": "ephemeral"},      # auto-caches the growing conversation tail
         )

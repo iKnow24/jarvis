@@ -18,5 +18,12 @@
   "hotkey": "ctrl+option+j",
   "speak_replies": true,
   "voice": "",
-  "new_conversation_after_idle_minutes": 30
+  "new_conversation_after_idle_minutes": 30,
+
+  "discord": {
+    "token_service": "brain-discord-bot",
+    "hidden_folders": ["30 Friends", "90 Sources", "60 Career/Outreach/People"],
+    "owner_ids": [],
+    "monthly_cap_usd": 5.0
+  }
 }

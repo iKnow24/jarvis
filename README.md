@@ -112,11 +112,40 @@ Edit `config.json`, then choose **Restart brain** from the menu:
 
 Brain logs go to `~/Library/Logs/Jarvis/agent.log`.
 
+## Jarvis on Discord
+
+The same brain also answers in Sharan's private Discord server and in DMs with the bot, so the vault is reachable from the phone. It's a separate always-on process (`agent/jarvis_agent/discord_bot.py`, logic in `discord_core.py`), kept running by launchd as `com.sharan.brain-discord-bot`. It doesn't need the menu-bar app.
+
+| Command | What it does | Cost |
+|---|---|---|
+| `/ask <question>` (or a plain DM / @mention) | Claude answers from the vault. `strong` or a leading `!` uses Sonnet | API credits, like the panel |
+| `/search <words> [room]` | Top matching notes with snippets | free |
+| `/note <name>` | Opens a note, with autocomplete. Long notes come as an attached `.md` | free |
+| `/today` | Today's daily note plus Home › Up next | free |
+| `/save <text> [title]` | New note in `00 Inbox/` (`source: discord`); the next daily run files it | free |
+| `/new` | Fresh `/ask` conversation in this channel | free |
+
+**Rules it keeps:**
+- **Owner only.** It answers only the bot's owner in the Developer Portal; anyone else gets "This bot is private."
+- **Everything it posts is stored on Discord's servers.** So it never reads, searches or lists the hidden folders: by default `30 Friends`, `90 Sources` and `60 Career/Outreach/People`. On top of that, the personal-documents folder is always refused.
+- **Secrets are stripped.** Anything that looks like a key, a token or a secret link is replaced with `[redacted]` before it's sent.
+- **No sending.** It has no text or call tools, and writes only new notes to `00 Inbox/`.
+- **Spend cap.** `/ask` pauses once this month's estimated API spend (Jarvis + Discord) reaches `discord.monthly_cap_usd` (default $5). The other commands keep working.
+- **Settings.** All of these live under `"discord"` in `config.json`. After a change, restart the bot (command below).
+
+**Setup:** the bot is the one made for the vault's #inbox capture (vault note *Discord Inbox*). Its token is in Keychain `brain-discord-bot`. Until a token is there, the service just waits; once it appears, the bot signs in within a minute and registers its slash commands.
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.sharan.brain-discord-bot   # restart (after a config change)
+launchctl bootout gui/$(id -u)/com.sharan.brain-discord-bot        # turn it off
+tail -f ~/Library/Logs/Jarvis/discord.log                          # what it's doing (no message text is logged)
+```
+
 ## Testing
 
 ```bash
 cd ~/Documents/Code/jarvis/agent
-.venv/bin/python -m unittest discover -s tests          # offline: vault safety, today view, Inbox notes, iCal, costs, router
+.venv/bin/python -m unittest discover -s tests          # offline: vault safety, today view, Inbox notes, iCal, costs, router, Discord bot
 .venv/bin/python -m jarvis_agent.cli "what's due this week?"   # one live ask from Terminal (text/call cards auto-cancel)
 ```
 

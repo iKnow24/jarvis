@@ -295,7 +295,7 @@ class BotLayer(unittest.TestCase):
         return out
 
     def test_commands_registered_with_contexts(self):
-        self.assertEqual(set(self.cmds), {"ask", "search", "note", "today", "save", "new"})
+        self.assertEqual(set(self.cmds), {"ask", "search", "note", "today", "save", "new", "gpt", "grok"})
         for c in self.cmds.values():
             self.assertTrue(c.allowed_contexts.guild and c.allowed_contexts.dm_channel)
             self.assertFalse(c.allowed_contexts.private_channel)

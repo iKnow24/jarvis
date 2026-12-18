@@ -84,7 +84,7 @@ Every API call is logged, with tokens, model, router reason and cost, to `~/Libr
 
 ## Changing models
 
-Edit `config.json`, then choose **Restart brain** from the menu:
+Copy `config.example.json` to `config.json` (it is gitignored) and set `vault_path`. Edit `config.json`, then choose **Restart brain** from the menu:
 
 ```json
 "default_model": "claude-haiku-5-5",
@@ -124,12 +124,15 @@ The same brain also answers in Sharan's private Discord server and in DMs with t
 | `/today` | Today's daily note plus Home › Up next | free |
 | `/save <text> [title]` | New note in `00 Inbox/` (`source: discord`); the next daily run files it | free |
 | `/new` | Fresh `/ask` conversation in this channel | free |
+| #today (no command) | A live life board: one message the bot edits every hour and after each #meals post. A picture (headline, finals countdown, key numbers; HTML rendered by headless Chrome) plus cards: still today, to-do, finals (dates only, no grades), waiting on you, next 2 weeks, research plan, gym & food (🔥 streak, 7-day view, calories + protein). #gym → `10 Personal/Gym.md` (no Claude). `life.py` reads the vault, `board.py` draws it, and it re-runs the vault's `gcal_sync.py` first | free |
+| a plain post in a room channel (#meals, #ideas, #money, #school, #research, #robotics, #career, #ventures) | Filed into the vault within a minute (`filer.py`): #meals → `10 Personal/Meals.md` with no Claude; other rooms → Haiku picks an existing note or a new one, the code appends Sharan's words under `## From Discord`. ✅ + a reply = filed, 📥 = left for the daily run | #meals free; others ≈ $0.0005 a post |
 
 **Rules it keeps:**
 - **Owner only.** It answers only the bot's owner in the Developer Portal; anyone else gets "This bot is private."
 - **Everything it posts is stored on Discord's servers.** So it never reads, searches or lists the hidden folders: by default `30 Friends`, `90 Sources` and `60 Career/Outreach/People`. On top of that, the personal-documents folder is always refused.
 - **Secrets are stripped.** Anything that looks like a key, a token or a secret link is replaced with `[redacted]` before it's sent.
-- **No sending.** It has no text or call tools, and writes only new notes to `00 Inbox/`.
+- **No sending.** It has no text or call tools. `/ask` and `/save` write only new notes to `00 Inbox/`.
+- **Room filing writes only inside that channel's room** (photos → `90 Sources/Attachments`), and only appends or creates: it never changes or deletes a line, and never touches hubs, daily notes, archives or the hidden folders. Haiku never writes text, it only picks from the notes it was offered (checked in code). Filed message ids go to `~/.sharans-brain/discord_filed.txt` so the vault's 3×/day capture skips them. Spend counts toward the same cap.
 - **Spend cap.** `/ask` pauses once this month's estimated API spend (Jarvis + Discord) reaches `discord.monthly_cap_usd` (default $5). The other commands keep working.
 - **Settings.** All of these live under `"discord"` in `config.json`. After a change, restart the bot (command below).
 

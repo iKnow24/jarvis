@@ -7,7 +7,17 @@ Slash commands (anywhere the bot is: Sharan's private server or a DM with the bo
   /today                     free: today's daily note + Home › Up next
   /save <text> [title]       free: a new note in 00 Inbox (source: discord), filed by the next daily run
   /new                       start a fresh /ask conversation in this channel
+  /gpt <question>            ChatGPT (OpenAI API, Keychain `brain-openai`); only the question is sent
+  /grok <question>           Grok (xAI API, Keychain `brain-xai`); only the question is sent
 A plain DM to the bot (or an @mention in the server) works like /ask.
+
+Room channels (#meals, #gym, #ideas, #money, #school, #research, #robotics, #career, #ventures): a plain post is filed
+into the vault within a minute by filer.py (#meals → Meals.md with calorie + protein totals, #gym → Gym.md with a streak: no Claude; the others: Haiku picks the note, the code writes
+Sharan's words as typed). ✅ + a reply say where it went; 📥 = left for the daily run (the 3×/day capture takes it).
+
+#today: one live life board (board.py + life.py): a rendered picture (headline, finals countdown, key numbers) and
+cards for today, finals & grades, waiting on you, the next 2 weeks, research, health. Edited every hour on the hour
+and after each #meals post. Free (no Claude); an edit never notifies.
 
 Locked to the bot's owner in the Discord Developer Portal (or `discord.owner_ids` in config.json); anyone else
 gets nothing. Hidden folders, redaction and the no-send rule live in discord_core.py.
@@ -26,16 +36,27 @@ import os
 import re
 import time
 
+# The venv's Python (python.org build) ships without CA certificates, so TLS to discord.com fails with
+# CERTIFICATE_VERIFY_FAILED. aiohttp builds its SSL context at import time, so point at macOS's built-in
+# bundle before importing discord/aiohttp.
+if not os.environ.get("SSL_CERT_FILE") and os.path.exists("/etc/ssl/cert.pem"):
+    os.environ["SSL_CERT_FILE"] = "/etc/ssl/cert.pem"
+
 import discord
 from discord import app_commands
 
+from . import board as B
+from . import life as L
 from . import config as C
 from . import discord_core as D
+from . import filer as F
 from . import keychain
+from . import other_models
 from .brain import friendly
 from .vault import VaultError
 
 LOG_DIR = os.path.expanduser("~/Library/Logs/Jarvis")
+PYTHON = "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3"   # what the vault's scripts run on
 log = logging.getLogger("jarvis.discord")
 
 
@@ -66,6 +87,13 @@ class BrainBot(discord.Client):
         self.owners = {int(i) for i in s.get("owner_ids") or []}
         self.brains: dict = {}
         self.locks: dict = {}
+        self.filer = F.Filer(self.vault, cfg, s)
+        self.pending: dict = {}                   # channel id → (messages waiting to be filed, timer task)
+        self.file_lock = asyncio.Lock()           # one filing at a time: they edit the same notes
+        self.board_msg = None                     # the live #today board message, once found or posted
+        self.board_lock = asyncio.Lock()
+        self.said_no_board = False
+        self.cal_checked = None                   # when the bot last pulled Google Calendar for the board
         self.tree = OwnerTree(self)
         register(self)
 
@@ -79,6 +107,73 @@ class BrainBot(discord.Client):
                 self.owners = {app.owner.id}
         synced = await self.tree.sync()
         log.info("signed in; %d commands synced; locked to %d owner account(s)", len(synced), len(self.owners))
+        asyncio.create_task(self.board_loop())
+
+    # ----- the live #today board (board.py): edited every hour, never a new ping -----
+    async def board_loop(self):
+        await self.wait_until_ready()
+        while not self.is_closed():
+            await self.pull_calendar()
+            await self.update_board()
+            now = self.now()
+            nxt = (now + dt.timedelta(hours=1)).replace(minute=0, second=5, microsecond=0)
+            await asyncio.sleep((nxt - now).total_seconds())
+
+    async def pull_calendar(self):
+        """Re-run the vault's gcal_sync.py so the board is at most an hour behind Google Calendar."""
+        script = os.path.join(self.cfg.vault_path, "99 System", "Scripts", "gcal_sync.py")
+        py = PYTHON if os.path.exists(PYTHON) else "/usr/bin/python3"
+        if not os.path.isfile(script):
+            return
+        try:
+            proc = await asyncio.create_subprocess_exec(py, script, stdout=asyncio.subprocess.DEVNULL,
+                                                        stderr=asyncio.subprocess.DEVNULL)
+            try:
+                if await asyncio.wait_for(proc.wait(), 90) == 0:
+                    self.cal_checked = self.now()
+            except asyncio.TimeoutError:
+                proc.kill()
+                log.warning("board: calendar pull timed out")
+        except OSError:
+            log.warning("board: couldn't run the calendar pull")
+
+    def board_channel(self):
+        for g in self.guilds:
+            for c in g.text_channels:
+                if c.name == B.CHANNEL:
+                    return c
+        return None
+
+    async def update_board(self):
+        ch = self.board_channel()
+        if ch is None:
+            if not self.said_no_board:
+                log.info("board: no #%s channel yet", B.CHANNEL)
+                self.said_no_board = True
+            return
+        async with self.board_lock:
+            data = await asyncio.to_thread(L.collect, self.cfg.vault_path, self.now())
+            png = await asyncio.to_thread(B.render_png, B.hero_html(data))
+            embeds = [discord.Embed.from_dict(e) for e in B.cards(data, self.cal_checked, with_image=bool(png))]
+            files = [discord.File(io.BytesIO(png), filename=B.IMAGE_NAME)] if png else []
+            try:
+                msg = self.board_msg if self.board_msg and self.board_msg.channel.id == ch.id else None
+                if msg is None:
+                    async for m in ch.history(limit=50):
+                        if (m.author.id == self.user.id and m.embeds
+                                and (m.embeds[0].title or "").startswith(B.TITLE_PREFIX)):
+                            msg = m
+                            break
+                if msg:
+                    await msg.edit(content=None, embeds=embeds, attachments=files)
+                else:
+                    msg = await ch.send(embeds=embeds, files=files, silent=True)
+                self.board_msg = msg
+                log.info("board: updated")
+            except discord.NotFound:
+                self.board_msg = None             # deleted: the next update posts a new one
+            except discord.HTTPException:
+                log.warning("board: couldn't post or edit")
 
     def allowed(self, user) -> bool:
         return bool(user) and not getattr(user, "bot", False) and user.id in self.owners
@@ -110,11 +205,80 @@ class BrainBot(discord.Client):
                      result.get("cost_usd", 0.0), " (error)" if result.get("error") else "")
             return result
 
+    # ----- room channels → filed into the vault -----
+    def queue_filing(self, m: discord.Message):
+        msgs, timer = self.pending.get(m.channel.id, ([], None))
+        if timer:
+            timer.cancel()                        # a follow-up within the wait joins the same post
+        msgs.append(m)
+        self.pending[m.channel.id] = (msgs, asyncio.create_task(self.file_later(m.channel.id)))
+
+    async def file_later(self, channel_id: int):
+        try:
+            await asyncio.sleep(F.WAIT_SECONDS)
+        except asyncio.CancelledError:
+            return
+        msgs, _ = self.pending.pop(channel_id, ([], None))
+        if msgs:
+            await self.file_posts(msgs)
+
+    async def file_posts(self, msgs: list):
+        channel = getattr(msgs[0].channel, "name", "")
+        text = "\n".join(m.content for m in msgs if (m.content or "").strip())
+        photos = []
+        for m in msgs:
+            for a in m.attachments:
+                if (a.content_type or "").startswith("image/") and (a.size or 0) <= F.IMAGE_MAX:
+                    try:
+                        photos.append((a.filename, await a.read()))
+                    except discord.HTTPException:
+                        log.warning("file: couldn't download a photo")
+        when = msgs[0].created_at.astimezone(self.cfg.tz)
+        async with self.file_lock:
+            try:
+                r = await asyncio.to_thread(self.filer.file, channel, text, photos, when, str(msgs[0].id))
+            except Exception:
+                log.exception("file: failed")
+                r = {"status": "inbox", "reason": "something went wrong on the Mac", "cost": 0.0}
+            if r["status"] == "filed":
+                F.mark_filed(str(m.id) for m in msgs)
+        log.info("file: #%s → %s%s, $%.5f", channel, r["status"],
+                 f" ({r['action']})" if r.get("action") else "", r.get("cost", 0.0))
+        try:
+            if r["status"] == "filed":
+                for m in msgs:
+                    await m.add_reaction(F.FILED_EMOJI)
+                if channel == "meals":
+                    d = r.get("day") or {}
+                    count = f"{d.get('meals', 0)} meal{'s' * (d.get('meals', 0) != 1)}"
+                    note = f", {d['no_number']} with no calorie number" if d.get("no_number") else ""
+                    protein = f" · **{d['protein']}g protein**" if d.get("protein") else ""
+                    await msgs[-1].reply(f"🍽️ Logged · today: **{d.get('cal', 0):,} cal**{protein} ({count}{note})",
+                                         mention_author=False, silent=True)
+                    asyncio.create_task(self.update_board())   # the board's meal total
+                elif channel == "gym":
+                    g = r.get("gym") or {}
+                    s, n = g.get("streak", 0), g.get("count7", 0)
+                    await msgs[-1].reply(f"💪 Logged · 🔥 **{s}-day streak** · {n} workout{'s' * (n != 1)} in the last "
+                                         "7 days", mention_author=False, silent=True)
+                    asyncio.create_task(self.update_board())
+                else:
+                    await msgs[-1].reply(f"Filed → `{r['rel']}`", mention_author=False, silent=True)
+            else:
+                await msgs[-1].add_reaction(F.INBOX_EMOJI)
+                await msgs[-1].reply(f"Left for the daily run: {r.get('reason') or 'unsure where it goes'}",
+                                     mention_author=False, silent=True)
+        except discord.HTTPException:
+            log.warning("file: couldn't react or reply")
+
     # ----- plain DMs and @mentions → /ask -----
     async def on_message(self, m: discord.Message):
         if m.author.bot or not self.allowed(m.author) or not self.user:
             return
         is_dm = m.guild is None
+        if not is_dm and getattr(m.channel, "name", "") in F.ROOM_CHANNELS and self.user not in m.mentions:
+            self.queue_filing(m)
+            return
         if not is_dm and (self.user not in m.mentions or getattr(m.channel, "name", "") == "inbox"):
             return                                # #inbox is the capture channel: never answer there
         text = re.sub(rf"<@!?{self.user.id}>", "", m.content or "").strip()
@@ -245,6 +409,33 @@ def register(bot: BrainBot):
         await interaction.response.send_message("🆕 Fresh conversation. Earlier messages here are forgotten.",
                                                 ephemeral=True)
 
+    async def other_model(interaction: discord.Interaction, which: str, question: str):
+        await interaction.response.defer(thinking=True)
+        result = await asyncio.to_thread(other_models.ask, which, question, bot.s)
+        name = other_models.PROVIDERS[which]["name"]
+        log.info("%s: %s%s", which, result.get("model", "-"), " (error)" if result.get("error") else "")
+        if result.get("error"):
+            await interaction.edit_original_response(content=f"⚠️ {result['error']}")
+            return
+        parts = other_models.chunks(f"**{name}** · `{result['model']}`\n{result['text']}")
+        await interaction.edit_original_response(content=parts[0])
+        for part in parts[1:]:
+            await interaction.followup.send(part)
+
+    @tree.command(name="gpt", description="Ask ChatGPT (OpenAI). Only your question is sent, never your notes")
+    @app_commands.describe(question="What do you want to ask ChatGPT?")
+    @where
+    @how
+    async def gpt(interaction: discord.Interaction, question: str):
+        await other_model(interaction, "gpt", question)
+
+    @tree.command(name="grok", description="Ask Grok (xAI). Only your question is sent, never your notes")
+    @app_commands.describe(question="What do you want to ask Grok?")
+    @where
+    @how
+    async def grok(interaction: discord.Interaction, question: str):
+        await other_model(interaction, "grok", question)
+
     @tree.error
     async def on_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
         if isinstance(error, app_commands.CheckFailure):
@@ -260,7 +451,7 @@ def register(bot: BrainBot):
             pass
 
     return {"ask": ask, "search": search, "note": note, "note_names": note_names, "today": today,
-            "save": save, "new": new}
+            "save": save, "new": new, "gpt": gpt, "grok": grok}
 
 
 # ---------------------------------------------------------------- run forever (launchd)
